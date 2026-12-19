@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LakeWatch | Phewa Lake water quality</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #eef5fb; color: #12344d; }
+    header { background: #0b5394; color: #fff; padding: 18px 24px; }
+    header h1 { margin: 0; font-size: 1.5rem; }
+    main { max-width: 1000px; margin: 0 auto; padding: 20px; }
+    .card { background: #fff; border-radius: 12px; padding: 18px; margin-bottom: 16px; box-shadow: 0 1px 4px #0b539422; }
+    .badge { display: inline-block; padding: 8px 22px; border-radius: 30px; font-size: 1.4rem; font-weight: 700; background: #dbe7f1; }
+    .Safe { background: #d8f3dc; color: #1b5e20; }
+    .Caution { background: #fff0c2; color: #7a5200; }
+    .Unsafe { background: #ffd9d6; color: #9b1c12; }
+    .values { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .values strong { display: block; font-size: 1.9rem; }
+    .note { color: #52708a; font-size: .9rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 6px; border-bottom: 1px solid #dbe7f1; }
+    .chart { position: relative; height: 180px; }
+  </style>
+</head>
+<body>
+  <header><h1>LakeWatch</h1>Water-quality logger for Phewa Lake, Pokhara</header>
+  <main>
+    <section class="card">
+      <span id="badge" class="badge">Waiting for data</span>
+      <p id="reason"></p>
+      <p class="note">Screening only. This is not a drinking-water test.</p>
+      <p id="source" class="note"></p>
+    </section>
+    <section class="card values">
+      <div>pH<strong id="ph">-</strong></div>
+      <div>Turbidity (NTU)<strong id="turbidity">-</strong></div>
+      <div>Temperature (&deg;C)<strong id="temperature">-</strong></div>
+    </section>
+    <section class="card chart"><canvas id="ph-chart"></canvas></section>
+    <section class="card chart"><canvas id="turbidity-chart"></canvas></section>
+    <section class="card chart"><canvas id="temperature-chart"></canvas></section>
+    <section class="card">
+      <h3>Last 10 readings</h3>
+      <table>
+        <thead><tr><th>Time</th><th>pH</th><th>NTU</th><th>&deg;C</th><th>Result</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const charts = {};
+    const series = { ph: ["pH", "#0b5394"], turbidity: ["Turbidity (NTU)", "#8a6d1d"], temperature: ["Temperature (C)", "#1b7f8c"] };
+
+    function drawChart(key, labels, values) {
+      if (typeof Chart === "undefined") return; // CDN unreachable: numbers and table still work
+      if (!charts[key]) {
+        const [label, color] = series[key];
+        charts[key] = new Chart(byId(key + "-chart"), {
+          type: "line",
+          data: { labels, datasets: [{ label, data: values, borderColor: color, tension: 0.3, pointRadius: 2 }] },
+          options: { animation: false, maintainAspectRatio: false },
+        });
+        return;
+      }
+      charts[key].data.labels = labels;
+      charts[key].data.datasets[0].data = values;
+      charts[key].update();
+    }
+
+    function show(readings) {
+      if (!readings.length) return;
+      const latest = readings[readings.length - 1];
+      byId("badge").textContent = latest.level;
+      byId("badge").className = "badge " + latest.level;
+      byId("reason").textContent = latest.reasons.join("; ") || "All three measurements are within limits.";
+      byId("source").textContent = latest.source === "simulated" ? "Showing SIMULATED data." : "Data from device " + latest.device_id + ".";
+      const times = readings.map((r) => new Date(r.recorded_at).toLocaleTimeString());
+      for (const key of Object.keys(series)) {
+        byId(key).textContent = latest[key].toFixed(1);
+        drawChart(key, times, readings.map((r) => r[key]));
+      }
+      const rows = readings.slice(-10).reverse().map((r) => {
+        const row = document.createElement("tr");
+        const time = new Date(r.recorded_at).toLocaleTimeString();
+        for (const text of [time, r.ph.toFixed(1), r.turbidity.toFixed(1), r.temperature.toFixed(1), r.level]) {
+          row.insertCell().textContent = text;
+        }
+        return row;
+      });
+      byId("rows").replaceChildren(...rows);
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch("/api/readings?limit=50");
+        if (!response.ok) throw new Error(response.status);
+        show(await response.json());
+      } catch (error) {
+        byId("source").textContent = "Cannot reach the server. Retrying...";
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>
